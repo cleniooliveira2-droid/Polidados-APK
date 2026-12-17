@@ -1,0 +1,1 @@
+{"name":"polidados-online","version":"1.0.0","private":true,"description":"Polidados multijogador (até 6) sem dependências","main":"server.js","scripts":{"start":"node server.js"},"engines":{"node":">=16"}}

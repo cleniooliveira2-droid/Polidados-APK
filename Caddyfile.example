@@ -1,0 +1,6 @@
+# HTTPS automático (Let's Encrypt). Rode o servidor com: TRUST_PROXY=1 PORT=3000 node server.js
+jogo.seudominio.com {
+	reverse_proxy 127.0.0.1:3000 {
+		flush_interval -1
+	}
+}
