@@ -11,6 +11,12 @@ jobs:
       - name: Baixar codigo do repositorio
         uses: actions/checkout@v4
 
+      - name: Garantir pasta public na raiz
+        run: |
+          if [ ! -d "public" ] && [ -d "polidados-online/public" ]; then
+            mv polidados-online/public ./public
+          fi
+
       - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
@@ -22,8 +28,8 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Aceitar licencas do Android SDK pre-instalado
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
       - name: Instalar dependencias do Capacitor
         run: |
@@ -46,4 +52,3 @@ jobs:
         with:
           name: Polidados-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
-          
