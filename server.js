@@ -9,19 +9,28 @@ const MAX_ROOMS = +process.env.MAX_ROOMS || 500, MAX_BODY = 256 * 1024, MAX_STAT
 const ID = /^[0-9a-f]{16}$/, KEY = /^[0-9a-f]{32,96}$/, CODE = /^[A-HJ-NP-Z]{4}$/;
 const rooms = new Map(), CL = new Map(), sseIp = new Map(), hits = new Map();
 
-// ---- página + CSP (tolerante no arranque)
+// ---- página (recarregada com segurança se alterar no disco)
 const indexPath = path.join(__dirname, 'public', 'index.html');
-let page = Buffer.from('<!doctype html><meta charset="utf-8"><title>Polidados</title><h1>index.html não encontrado</h1>');
-let CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
-try {
-  page = fs.readFileSync(indexPath);
-  const m = /<script\b[^>]*>([\s\S]*?)<\/script>/i.exec(page.toString('utf8'));
-  if (m && m[1]) {
-    const hash = crypto.createHash('sha256').update(m[1]).digest('base64');
-    CSP = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests`;
+let cachedHtml = '<!doctype html><meta charset="utf-8"><title>Polidados</title><h1>index.html não encontrado</h1>';
+let cachedMtime = 0;
+function getHtml() {
+  try {
+    const st = fs.statSync(indexPath);
+    if (st.mtimeMs !== cachedMtime) {
+      cachedHtml = fs.readFileSync(indexPath, 'utf8');
+      cachedMtime = st.mtimeMs;
+    }
+  } catch (e) {
+    console.error('aviso index.html:', e && e.message);
   }
-} catch (e) {
-  console.error('aviso index.html:', e && e.message);
+  return cachedHtml;
+}
+function renderPageWithNonce() {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  const html = getHtml().replace(/<script\b([^>]*)>/i, (_, attrs) => {
+    if (/nonce=/i.test(attrs)) return `<script${attrs}>`;
+    return `<script nonce="${nonce}"${attrs}>`; }); const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; upgrade-insecure-requests`;
+  return { html, csp };
 }
 
 const SEC = {
@@ -134,8 +143,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
-      res.writeHead(200, H(req, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP, 'Cache-Control': 'no-cache' }));
-      return res.end(page);
+      const { html, csp } = renderPageWithNonce();
+      res.writeHead(200, H(req, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp, 'Cache-Control': 'no-cache' }));
+      return res.end(html);
     }
     if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204, H(req, {})); return res.end(); }
     if (req.method === 'GET' && (p === '/api/ping' || p === '/healthz')) return send(req, res, 200, { ok: 1 });
@@ -171,92 +181,4 @@ const server = http.createServer(async (req, res) => {
     if (!p.startsWith('/api/')) return send(req, res, 404, { err: 'Não encontrado' });
     if (req.method !== 'POST') return send(req, res, 405, { err: 'Método não permitido' });
     if (!originOk(req)) return send(req, res, 403, { err: 'Origem não permitida' });
-    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(req, res, 415, { err: 'Use JSON' });
-
-    let b;
-    try { b = await body(req); } catch (c) {
-      res.setHeader('Connection', 'close');
-      return send(req, res, c === 413 ? 413 : 400, { err: c === 413 ? 'Pedido grande demais' : 'Pedido inválido' });
-    }
-    if (!b || typeof b !== 'object' || Array.isArray(b)) return send(req, res, 400, { err: 'Pedido inválido' });
-
-    const a = p.slice(5);
-    if (a === 'create') {
-      if (!limit(ip, 'create', 10, 10 * 60e3)) return send(req, res, 429, { err: 'Limite de salas criadas atingido. Tente mais tarde.' });
-      if (!ID.test(b.id) || !KEY.test(b.key)) return send(req, res, 400, { err: 'Identidade inválida' });
-      if (rooms.size >= MAX_ROOMS) return send(req, res, 503, { err: 'Servidor lotado. Tente mais tarde.' });
-      const c = code4();
-      rooms.set(c, { host: b.id, pl: [{ id: b.id, kh: sha(b.key), name: nm(b.name) }], st: 'lobby', rev: 0, state: '', g: null, turn: null, t: Date.now() });
-      return send(req, res, 200, { code: c });
-    }
-
-    const code = String(b.code || '').toUpperCase();
-    const r = CODE.test(code) && rooms.get(code);
-    if (!r || a === 'join') { if (!limit(ip, 'try', 40, 60e3)) return send(req, res, 429, { err: 'Muitas tentativas. Aguarde um minuto.' }); }
-    if (!r) return send(req, res, 200, { err: 'Sala não encontrada' });
-    r.t = Date.now();
-
-    if (a === 'join') {
-      if (!ID.test(b.id) || !KEY.test(b.key)) return send(req, res, 400, { err: 'Identidade inválida' });
-      const me = r.pl.find(x => x.id === b.id);
-      if (me) return send(req, res, 200, crypto.timingSafeEqual(me.kh, sha(b.key)) ? { ok: 1 } : { err: 'Identidade inválida' });
-      if (r.st !== 'lobby') return send(req, res, 200, { err: 'O jogo dessa sala já começou' });
-      if (r.pl.length >= 6) return send(req, res, 200, { err: 'Sala cheia (6/6)' });
-      r.pl.push({ id: b.id, kh: sha(b.key), name: nm(b.name) });
-      bcast(code);
-      return send(req, res, 200, { ok: 1 });
-    }
-
-    const me = auth(r, b);
-    if (!me) return send(req, res, 200, { err: 'Você não está nesta sala' });
-
-    if (a === 'leave') {
-      if (r.st === 'lobby') {
-        r.pl = r.pl.filter(x => x.id !== b.id);
-        if (!r.pl.length) {
-          rooms.delete(code);
-          (CL.get(code) || []).forEach(x => x.end('data: {"gone":1}\n\n'));
-          CL.delete(code);
-        } else {
-          if (r.host === b.id) r.host = r.pl[0].id;
-          bcast(code);
-        }
-      }
-      return send(req, res, 200, { ok: 1 });
-    }
-    if (a === 'start') {
-      if (r.host !== b.id) return send(req, res, 200, { err: 'Só o anfitrião pode começar' });
-      if (r.st !== 'lobby') return send(req, res, 200, { err: 'Já começou' });
-      const g = parseState(r, b.state, -1);
-      if (!g) return send(req, res, 200, { err: 'Estado inválido' });
-      r.st = 'play'; r.rev = 1; r.state = b.state; r.g = g; r.turn = turnOf(g);
-      bcast(code);
-      return send(req, res, 200, { ok: 1 });
-    }
-    if (a === 'state') {
-      if (r.st !== 'play') return send(req, res, 200, { err: 'Jogo não iniciado' });
-      if (b.id !== r.turn) return send(req, res, 200, { err: 'Não é a sua vez' });
-      if (!Number.isInteger(b.rev) || b.rev <= r.rev) return send(req, res, 200, { err: 'Versão antiga' });
-      const g = parseState(r, b.state, r.pl.findIndex(x => x.id === b.id));
-      if (!g) return send(req, res, 200, { err: 'Estado inválido' });
-      r.rev = b.rev; r.state = b.state; r.g = g; r.turn = turnOf(g);
-      bcast(code);
-      return send(req, res, 200, { ok: 1 });
-    }
-    send(req, res, 404, { err: 'Não encontrado' });
-  } catch (e) {
-    console.error('erro:', e && e.message);
-    try { if (!res.headersSent) send(req, res, 500, { err: 'Erro interno' }); else res.end(); } catch (_) {}
-  }
-});
-
-server.headersTimeout = 10e3;
-server.requestTimeout = 15e3;
-server.keepAliveTimeout = 5e3;
-server.maxHeadersCount = 50;
-server.listen(PORT, HOST, () => console.log('Polidados online em http://localhost:' + PORT));
-process.on('uncaughtException', e => console.error('uncaught:', e && e.message));
-process.on('unhandledRejection', e => console.error('rejection:', e && e.message));
-for (const s of ['SIGTERM', 'SIGINT']) {
-  process.on(s, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3e3).unref(); });
-}
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(req, res, 415, { err
