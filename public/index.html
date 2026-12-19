@@ -56,15 +56,19 @@ const rid=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(x=>x.toString(16
 try{NAME=localStorage.getItem('pn')||'';ME=localStorage.getItem('pid');KEY=localStorage.getItem('pkey');if(!/^[0-9a-f]{16}$/.test(ME||'')||!/^[0-9a-f]{48}$/.test(KEY||'')){ME=rid(8);KEY=rid(24);localStorage.setItem('pid',ME);localStorage.setItem('pkey',KEY)}}catch(e){ME=ME||rid(8);KEY=KEY||rid(24)}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const api=(p,b={})=>fetch('/api/'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ME,key:KEY,...b})}).then(r=>r.json()).catch(()=>({err:'Sem conexão com o servidor'}));
-async function net(){try{NET=(await fetch('/api/ping')).ok}catch(e){NET=false}render()}
+const saveRoom=c=>{try{if(c)localStorage.setItem('proom',c);else localStorage.removeItem('proom')}catch(e){}};
+const loadRoom=()=>{try{return localStorage.getItem('proom')||''}catch(e){return ''}};
+async function net(){try{NET=(await fetch('/api/ping')).ok}catch(e){NET=false}safeRender()}
 function nm(){const v=(document.getElementById('nm')||{}).value;if(v!=null){NAME=v.trim().slice(0,14);try{localStorage.setItem('pn',NAME)}catch(e){}}return NAME||'Jogador'}
 function adopt(d){if(d.state&&d.rev>ONL.rev){ONL.rev=d.rev;G=JSON.parse(d.state,(k,v)=>typeof v=='string'?esc(v):v);UI.sel=null;UI.mode=null;UI.picks=[]}}
-function sub(){const es=new EventSource('/api/events/'+ONL.code);ONL.un=()=>es.close();es.onmessage=m=>{if(!ONL)return;const d=JSON.parse(m.data);if(d.gone){UI.msg='Sala não encontrada';return leave()}ONL.d=d;adopt(d);render()}}
-async function mk(){nm();const r=await api('create',{name:nm()});if(r.code){ONL={code:r.code,rev:0};sub()}else{UI.msg=r.err||'Não foi possível criar a sala';render()}}
-async function jn(code){nm();code=code.trim().toUpperCase();const r=await api('join',{code,name:nm()});if(r.err){UI.msg=r.err;return render()}ONL={code,rev:0};sub()}
-function leave(){const o=ONL;if(o){if(o.un)o.un();api('leave',{code:o.code})}ONL=null;G=null;MENU_VIEW='home';render()}
-async function go(){const d=ONL.d;start(d.pl.length,d.pl);ONL.rev=1;const r=await api('start',{code:ONL.code,state:JSON.stringify(G)});if(r.err){UI.msg=r.err;render()}}
-async function push(){if(!ONL||!G)return;if(busy){dirty=1;return}busy=1;try{do{dirty=0;ONL.rev++;const r=await api('state',{code:ONL.code,rev:ONL.rev,state:JSON.stringify(G)});if(r.err){UI.msg=r.err;const d=await fetch('/api/state/'+ONL.code).then(x=>x.json());ONL.rev=0;adopt(d);render();break}}while(dirty)}catch(e){UI.msg='Falha ao sincronizar';render()}busy=0}
+function sub(){const es=new EventSource('/api/events/'+ONL.code);ONL.un=()=>es.close();es.onmessage=m=>{if(!ONL)return;const d=JSON.parse(m.data);if(d.gone){saveRoom('');UI.msg='Sala não encontrada';return leave()}ONL.d=d;adopt(d);safeRender()};es.onerror=()=>{if(!ONL)return;fetch('/api/state/'+ONL.code).then(r=>r.ok?r.json():null).then(d=>{if(!ONL)return;if(!d||d.gone){saveRoom('');UI.msg='A sala expirou ou foi fechada';leave()}}).catch(()=>{})}}
+async function mk(){nm();const r=await api('create',{name:nm()});if(r.code){saveRoom(r.code);ONL={code:r.code,rev:0};sub()}else{UI.msg=r.err||'Não foi possível criar a sala';safeRender()}}
+async function jn(code){nm();code=code.trim().toUpperCase();const r=await api('join',{code,name:nm()});if(r.err){UI.msg=r.err;return safeRender()}saveRoom(code);ONL={code,rev:0};sub()}
+function leave(){const o=ONL;saveRoom('');if(o){if(o.un)o.un();api('leave',{code:o.code})}ONL=null;G=null;MENU_VIEW='home';safeRender()}
+async function go(){const d=ONL.d;start(d.pl.length,d.pl);ONL.rev=1;const r=await api('start',{code:ONL.code,state:JSON.stringify(G)});if(r.err){UI.msg=r.err;safeRender()}}
+async function push(){if(!ONL||!G)return;if(busy){dirty=1;return}busy=1;try{do{dirty=0;ONL.rev++;const r=await api('state',{code:ONL.code,rev:ONL.rev,state:JSON.stringify(G)});if(r.err){UI.msg=r.err;const d=await fetch('/api/state/'+ONL.code).then(x=>x.json());ONL.rev=0;adopt(d);safeRender();break}}while(dirty)}catch(e){UI.msg='Falha ao sincronizar';safeRender()}busy=0}
+async function restoreRoom(){const code=loadRoom();if(!/^[A-HJ-NP-Z]{4}$/.test(code))return;try{const res=await fetch('/api/state/'+code);if(!res.ok){saveRoom('');return}const d=await res.json();if(!d||d.gone){saveRoom('');return}if(!d.pl||!d.pl.some(x=>x.id===ME)){saveRoom('');return}ONL={code,rev:0,d};adopt(d);sub();safeRender()}catch(e){}}
+// ===== Polidados — motor conforme o Manual Definitivo (+ esclarecimentos) =====
 const COL=['#3b78e0','#de4141','#3cae5a','#f2c428','#9159cd'];
 const TAG={ext:'DRAFT',fur:'DRAFT',fil:'DRAFT',cam:'ALOCAÇÃO',cor:'ALOCAÇÃO',res:'ALOCAÇÃO',esp:'ALOCAÇÃO',ban:'FIM',lim:'FIM',sob:'FIM'};
 const AN={cam:'Camaleão',cor:'Coringa Numérico',res:'Pegue as Sobras',esp:'Espelho de Valor',ban:'Bancada Ampliada',lim:'Recarga',sob:'Sobras',ext:'Dado Extra',fur:'Fura-Fila',fil:'Reciclar'};
@@ -79,11 +83,12 @@ const ok=(d,x,w=G&&G.wl)=>!x.die&&!x.cut&&(w=='c'||x.col==null||x.col==d.col)&&(
 function drawDie(){if(!G.bag.length){G.bag=shuf(G.dis.map(x=>x.col));G.dis=[]}return G.bag.length?{id:++G.did,col:G.bag.pop(),v:roll()}:null}
 function drawCards(k){if(G.deck.length<k&&G.cdis.length){G.deck=[...shuf(G.cdis.map(i=>inst(CARDS[i-1]))),...G.deck];G.cdis=[]}return G.deck.splice(-k)}
 function start(n,L){G={ps:[...Array(n)].map((_,i)=>({name:L?L[i].name:'Jogador '+(i+1),uid:L?L[i].id:null,g:[...Array(6)].map(_=>Array(6).fill(null)),st:1,mn:4,tray:[],pool:[],ab:[],dr:[],dc:[]})),deck:shuf(CARDS.map(inst)),cdis:[],bag:[],dis:[],table:[],left:[],dord:[],ds:0,first:0,cur:0,phase:'setup',pt:0,rd:1,did:0,pc:{},cc:{},wl:null,ab:null,pl:null,rp:null,kp:null,over:false,note:''};
- COL.forEach((_,c)=>{for(let i=0;i<6;i++)G.bag.push(c)});G.bag=shuf(G.bag);G.first=Math.random()*n|0;G.rp={cards:drawCards(5),keep:3};UI={sel:null,mode:null,picks:[],msg:'',zoom:0};render()}
+ COL.forEach((_,c)=>{for(let i=0;i<6;i++)G.bag.push(c)});G.bag=shuf(G.bag);G.first=Math.random()*n|0;G.rp={cards:drawCards(5),keep:3};UI={sel:null,mode:null,picks:[],msg:'',zoom:0};safeRender()}
 function newRound(){const n=N();G.table=[];for(let i=0;i<2*n+1;i++){const d=drawDie();if(d)G.table.push(d)}
  const o=[...Array(n)].map((_,i)=>(G.first+i)%n);G.dord=[...o,...o.slice().reverse()];G.ds=0;G.phase='dh';G.pt=0;G.cur=G.first;G.left=[];G.pc={};G.cc={};G.wl=null;G.ab=null;G.pl=null;G.rp=null;G.kp=null}
 function advance(){G.pt++;if(G.pt>=N()){if(G.phase=='dh'){G.phase='draft';G.ds=0;G.cur=G.dord[0];if(!G.table.length)endDraft()}else if(G.phase=='al'){G.phase='co';G.pt=0;G.cur=G.first}else{G.first=(G.first+1)%N();G.rd++;newRound()}}else G.cur=(G.first+G.pt)%N()}
 function endDraft(){G.left=G.table.map(d=>d.id);G.dis.push(...G.table);G.table=[];G.phase='al';G.pt=0;G.cur=G.first}
+// ----- grid / peças
 function rotSh(sh){let a=sh.map(([r,c,i])=>[c,-r,i]);return norm(a)}
 function flipSh(sh){return norm(sh.map(([r,c,i])=>[r,-c,i]))}
 function norm(a){const mr=Math.min(...a.map(x=>x[0])),mc=Math.min(...a.map(x=>x[1]));return a.map(([r,c,i])=>[r-mr,c-mc,i]).sort((a,b)=>a[0]-b[0]||a[1]-b[1])}
@@ -108,6 +113,7 @@ function coStep2(){const p=cp(),seat=G.cur,n=G.cc[seat]||0;if(n>=3)p.st++;
  advance()}
 function sc(p){let b=0,e=0;p.g.forEach(r=>r.forEach(x=>x?b+=x.v:e++));const mx=Math.max(...G.ps.map(q=>q.st));return[['Blocks',b],['Stars',3*p.st],['More Stars',p.st==mx&&mx>0?5:0],['Lines',p.dr.filter(Boolean).length],['Columns',p.dc.filter(Boolean).length],['Blank Spaces',-e]]}
 const tot=p=>sc(p).reduce((a,x)=>a+x[1],0);
+// ----- habilidades
 function useAb(i){const p=cp(),it=p.ab[i],ph=G.phase,t=TAG[it.k];
  if(!((ph=='dh'&&t=='DRAFT')||(ph=='al'&&t=='ALOCAÇÃO')||(ph=='co'&&t=='FIM')))return'Essa habilidade só vale na fase '+t;
  const k=it.k,dis=G.dis;
@@ -123,6 +129,7 @@ function useAb(i){const p=cp(),it=p.ab[i],ph=G.phase,t=TAG[it.k];
  else if(k=='ban'){const c=drawCards(1);if(c.length)p.tray.push(c[0])}
  else if(k=='cam')G.wl='c';else if(k=='cor')G.wl='v';
  else G.ab={k};return''}
+// ----- interface
 const PP={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
 const pips=(v,k='')=>`<i class="pg ${k}">`+[...Array(9)].map((_,i)=>`<b${PP[v].includes(i)?' class=on':''}></b>`).join('')+'</i>';
 const dieH=(d,c='')=>`<span class="die ${c}" style="background:${COL[d.col]}">${pips(d.v)}</span>`,die=dieH;
@@ -209,20 +216,22 @@ ${G.ps.map(q=>q===V?'':zone(q,false,n==2&&!ONL)).join('')}
 <div class=pn style="background:#4e382a;flex:2"><span class=tg>DESCARTE ${G.dis.length}</span><div>${G.dis.slice(-24).map(x=>dieH(x,'xs')).join('')}</div></div>
 <details class=rf><summary>PODERES DA ESTRELA ★ e habilidades</summary><img src=/img/poderes.jpg alt=Poderes style="width:min(100%,360px);display:block;margin:6px auto;border-radius:12px">${Object.keys(AN).map(k=>`<b>${AN[k]}</b> (${TAG[k]}): ${AT[k]}`).join('<br>')}</details></div>
 ${zone(V,my&&ph!=null,false)}${UI.zoom?`<div class=zv data-a=zx><img src=/img/cartas/c${pad(UI.zoom)}.webp alt=carta></div>`:''}${rulesModalH()}`}
-document.getElementById('app').onclick=e=>{const t=e.target.closest('[data-a]');if(!t)return;const d=t.dataset,a=d.a;
+function safeRender(){try{render()}catch(err){const A=document.getElementById('app');if(A)A.innerHTML=`<div class=pn><b>Erro ao renderizar:</b><br><small>${esc(err&&err.message?err.message:err)}</small></div>`}}
+window.addEventListener('error',e=>{const A=document.getElementById('app');if(A)A.innerHTML=`<div class=pn><b>Erro no script:</b><br><small>${esc(e.message||'Erro desconhecido')}</small></div>`});
+document.getElementById('app').onclick=e=>{try{const t=e.target.closest('[data-a]');if(!t)return;const d=t.dataset,a=d.a;
  if(a=='stop')return;
- if(a=='open_rules'){SHOW_RULES=true;return render()}
- if(a=='close_rules'){SHOW_RULES=false;return render()}
- if(a=='open_local'){nm();MENU_VIEW='local';UI.msg='';return render()}
- if(a=='open_online'){nm();MENU_VIEW='online';UI.msg='';net();return render()}
- if(a=='back_home'){nm();MENU_VIEW='home';UI.msg='';return render()}
+ if(a=='open_rules'){SHOW_RULES=true;return safeRender()}
+ if(a=='close_rules'){SHOW_RULES=false;return safeRender()}
+ if(a=='open_local'){nm();MENU_VIEW='local';UI.msg='';return safeRender()}
+ if(a=='open_online'){nm();MENU_VIEW='online';UI.msg='';net();return safeRender()}
+ if(a=='back_home'){nm();MENU_VIEW='home';UI.msg='';return safeRender()}
  if(a=='retry_net'){net();return}
  if(a=='start'){nm();return start(+d.n)}
  if(a=='mk')return mk();
  if(a=='jn')return jn(document.getElementById('rc').value);
  if(a=='go'&&!G)return go();
- if(a=='menu'){if(ONL)return leave();G=null;MENU_VIEW='home';return render()}
- if(a=='zoom'){UI.zoom=+d.c;return render()}if(a=='zx'){UI.zoom=0;return render()}
+ if(a=='menu'){if(ONL)return leave();G=null;MENU_VIEW='home';return safeRender()}
+ if(a=='zoom'){UI.zoom=+d.c;return safeRender()}if(a=='zx'){UI.zoom=0;return safeRender()}
  if(!G||G.over)return;const p=cp(),seat=G.cur;if(ONL&&p.uid!=ME)return;UI.msg='';const ph=G.phase;
  const msg=m=>{UI.msg=m};
  if(a=='rpk'){const i=+d.i,k=G.rp.keep;UI.picks=UI.picks.includes(i)?UI.picks.filter(x=>x!=i):(UI.picks.length<k?[...UI.picks,i]:UI.picks)}
@@ -263,6 +272,6 @@ document.getElementById('app').onclick=e=>{const t=e.target.closest('[data-a]');
  else if(a=='ok'&&G.pl&&(!G.pl.sh.length||G.pl.a&&valid(p.g,pos(G.pl.sh,G.pl.a))))confirmPl();
  else if(a=='dd'&&G.pl){finishCard(p,seat,G.pl.ci,false);G.pl=null}
  else if(a=='codone'&&ph=='co'){if(p.tray.some(full))msg('Desenhe todas as cartas completas antes de concluir');else{G.dis.push(...p.pool);p.pool=[];G.wl=null;UI.mode=null;UI.sel=null;if(p.ab.length>2){G.kp={};UI.picks=[]}else coStep2()}}
- render();push()};
-render();net();
+ safeRender();push()}catch(err){safeRender()}};
+safeRender();net();restoreRoom();
 </script></body></html>
