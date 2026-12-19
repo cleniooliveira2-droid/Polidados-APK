@@ -1,0 +1,32 @@
+{
+ "name": "Polidados",
+ "short_name": "Polidados",
+ "description": "Polidados — dados, poliminós e snake draft (1 a 6 jogadores)",
+ "lang": "pt",
+ "start_url": "/",
+ "scope": "/",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#ffd60a",
+ "theme_color": "#2b6ad6",
+ "icons": [
+  {
+   "src": "/img/icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/img/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/img/icon-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
